@@ -1,0 +1,121 @@
+name: Vynzo Android & Supabase CI
+
+on:
+push:
+branches: [ main, develop ]
+pull_request:
+branches: [ main ]
+workflow_dispatch:
+
+permissions:
+contents: read
+security-events: write
+
+jobs:
+
+1. Android Build and Test
+
+build-android:
+name: Build VYNZO 4.2.2 Android App
+runs-on: ubuntu-latest
+
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v4
+
+  - name: Extract VYNZO 4.2.2 source
+    run: |
+      if [ -f "VYNZO_4.2.2_CREATOR_FIX_SOURCE.zip" ]; then
+        unzip -oq VYNZO_4.2.2_CREATOR_FIX_SOURCE.zip
+      fi
+
+      test -d vynzo420work
+      test -f vynzo420work/app/build.gradle.kts
+
+  - name: Set up JDK 17
+    uses: actions/setup-java@v4
+    with:
+      distribution: temurin
+      java-version: '17'
+
+  - name: Set up Android SDK
+    uses: android-actions/setup-android@v3
+
+  - name: Accept Android SDK Licenses
+    run: yes | sdkmanager --licenses || true
+
+  - name: Verify Creator Studio files
+    run: |
+      cd vynzo420work
+
+      test -f app/src/main/java/com/vynzo/social/creator/VynzoMediaExporter.kt
+      test -f app/src/main/java/com/vynzo/social/creator/VynzoPhotoEnhancer.kt
+      test -f app/build.gradle.kts
+
+      echo "Creator Studio files verified."
+
+  - name: Build Debug APK
+    run: |
+      cd vynzo420work
+
+      chmod +x gradlew
+
+      ./gradlew clean assembleDebug --stacktrace
+
+  - name: Upload Debug APK
+    uses: actions/upload-artifact@v4
+    with:
+      name: VYNZO-4.2.2-DEBUG-APK
+      path: vynzo420work/app/build/outputs/apk/debug/*.apk
+      if-no-files-found: error
+
+2. Supabase Backend Validation
+
+validate-backend:
+name: Validate Supabase Backend
+runs-on: ubuntu-latest
+
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v4
+
+  - name: Extract VYNZO source
+    run: |
+      if [ -f "VYNZO_4.2.2_CREATOR_FIX_SOURCE.zip" ]; then
+        unzip -oq VYNZO_4.2.2_CREATOR_FIX_SOURCE.zip
+      fi
+
+  - name: Setup Deno
+    uses: denoland/setup-deno@v1
+    with:
+      deno-version: v1.x
+
+  - name: Validate Edge Functions
+    run: |
+      deno check vynzo420work/backend/supabase/functions/vynzo-ai/index.ts
+
+      deno check vynzo420work/backend/supabase/functions/vynzo-turn-credentials/index.ts
+
+  - name: Verify Supabase Migrations
+    run: |
+      ls -la vynzo420work/backend/supabase/migrations/
+
+      test -n "$(find vynzo420work/backend/supabase/migrations -name '*.sql' -print -quit)"
+
+3. Security Scanning
+
+security-scan:
+name: VYNZO Security Scan
+runs-on: ubuntu-latest
+
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v4
+    with:
+      fetch-depth: 0
+
+  - name: Run TruffleHog Secret Scan
+    uses: trufflesecurity/trufflehog@main
+    with:
+      path: .
+      extra_args: --only-verified
